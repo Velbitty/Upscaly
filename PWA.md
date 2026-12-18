@@ -1,29 +1,24 @@
-# PWA
+# 앱 설치와 오프라인 실행
 
-한국어 · [English](#english)
+HTTPS 또는 localhost에서 앱을 한 번 열고 설치 메뉴에서 **오프라인 실행 준비 완료**를 확인하세요. 브라우저의 앱 설치 또는 홈 화면에 추가를 누르세요. iPhone과 iPad에서는 Safari의 공유 메뉴를 사용하세요. 설치 후 첫 실행도 연결된 상태에서 준비 완료를 확인하면 별도 저장소를 사용하는 환경에서도 안전합니다.
 
-각 `index.html`에 설치용 매니페스트, 아이콘, 설치 안내, 범위가 분리된 서비스 워커를 연결했습니다. HTTPS 또는 localhost에서 설치할 수 있습니다.
+아이콘을 누르면 해당 앱이 열립니다. 앱을 열고 있는 동안 연결이 끊겨도 작업 화면을 유지합니다. 브라우저에서 사이트 데이터를 지운 경우 온라인으로 다시 열어 주세요. 네트워크를 사용하는 개별 기능은 연결이 필요할 수 있습니다.
 
-인터넷 연결 없이 PWA를 새로 실행하거나 기본 화면의 네트워크 요청이 실패하면 앱 대신 다음 문구를 표시합니다.
+새 버전을 받으면 앱에서 **새 버전 있음**을 눌러 작업을 저장한 뒤 업데이트하세요. 열려 있는 다른 창은 저장 후 다시 열어 주세요. 앱의 캐시만 갱신하며 작업 파일이나 설정은 지우지 않습니다.
 
-> 인터넷 연결 상태가 불안정하여 어플리케이션을 실행할 수 없습니다.
->
-> 네트워크 환경을 확인해 주세요.
+## Claude와 개발 도구 공통 규칙
 
-연결을 다시 시도하려면 화면을 아무 곳이나 누르세요. 화면 전체가 재시도 영역이며 키보드 Enter·Space도 지원합니다. 캐시된 앱 화면으로 우회하여 실행하지 않습니다. 새 버전은 작업을 저장한 뒤 업데이트 버튼을 누르거나 기존 창을 닫을 때 적용됩니다.
+모든 모델과 버전에 적용합니다. 설치 작업의 범위는 매니페스트, 실행 화면의 PWA 영역, 서비스 워커, 설치·업데이트 안내로 한정합니다. 앱 엔진과 기능, 저장 형식, 모델, 처리 파라미터, 기존 빌드 및 브랜치 구조를 보존하세요. 과거 연결 차단 방식은 사용하지 않습니다.
 
-저장소 이름, 기본 브랜치, 기존 원본과 빌드 경로는 유지됩니다. 캐시는 해당 앱과 서비스 워커 범위로 분리하며 다른 앱의 캐시, localStorage, IndexedDB를 삭제하지 않습니다. 업로드, POST, 외부 도메인, API, Range 요청을 캐시하지 않습니다. 탐색 URL의 쿼리는 HTML 캐시 키에서 제외합니다.
+- 연결 상태만으로 실행을 막거나 작업을 덮지 마세요. 설치 시 명시한 정적 파일을 저장하고 URL 파라미터와 해시를 보존하세요. 사용자 입력, 인증 요청, 업로드, API 응답은 캐시 대상에서 제외하세요.
+- 같은 출처의 다른 앱 캐시, localStorage, IndexedDB를 삭제하지 마세요. 저장 중인 작업을 강제로 새로고침하지 마세요.
+- 배포 전 새로 설치한 창에서 실행 후 종료, 인터넷을 끈 상태에서 재실행, 작업 중 연결 해제와 복귀, 버전 변경 후 알림과 수동 업데이트를 확인하세요. PWA 작업 전후 엔진의 해시와 단일 HTML의 PWA 구간 외 바이트가 동일해야 합니다.
+- 공개본만 스위트에 연결합니다. 비공개 개발 파일과 Git 이력을 공개본에 복사하지 마세요. 앱별 스위트 빌드는 해당 공개 릴리스에서 가져옵니다.
 
-## 적용된 진입 페이지
+## 이 프로젝트에서 적용하기
 
-- `index.html`
+시작 파일은 ./index.html입니다. 빌드가 끝나면 저장소 루트에서 python3 pwa-refresh.py 를 실행하고 python3 pwa-refresh.py --check 로 확인하세요. 갱신된 sw.js와 같은 폴더의 pwa-release.json을 함께 배포하세요.
 
-원본 앱은 `upscaler.html`에 그대로 있으며 `index.html`은 같은 출처의 이 파일을 불러오는 실행 화면입니다. Claude의 기존 경로로 커밋·머지할 수 있습니다. Pages 배포 후 앱을 다시 열면 최신 원본 파일을 네트워크 우선으로 불러옵니다. 쿼리와 해시는 원본 앱에 전달합니다.
+## Offline use
 
-## English
-
-Every first-party index listed above has installation metadata, icons, and an isolated service worker. HTTPS or localhost is required for installation. Launching without connectivity, or a failed navigation network request, displays the exact Korean connection notice above instead of running a cached application. Retry checks the connection again.
-
-Repository names, default branches, original application paths, and build paths remain intact. Updates wait for user action or closure of existing clients. Existing work is never automatically reloaded. Other applications' caches and browser storage are preserved. Build outputs must retain the PWA bundle next to the index.
-
-연결 안내 화면의 배경은 해당 앱의 서버 원본에서 기능 스크립트·이벤트를 제거한 정적 UI입니다. 샌드박스와 별도의 보안 정책으로 실행·입력을 막습니다. 실제 작업 화면이나 업로드 이미지는 수집하지 않습니다.
+Open once online and wait for offline readiness. Install from the browser menu or use Share → Add to Home Screen in Safari. Reopen online if site data was cleared. Save work before applying updates.
