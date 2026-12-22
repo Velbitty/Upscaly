@@ -1,137 +1,228 @@
-/* Project-local PWA cache. Offline launches display a connection notice. */
+/* Install bundle. Cache only named application assets, never user requests. */
 'use strict';
-const VERSION = "5c60497a1c4182c8";
+const VERSION = "c6c1a9a4357aa840";
 const APP = "Upscaly";
-const CORE = ["./manifest.webmanifest", "./pwa.js", "./offline.html", "./pwa-icon-192.png", "./pwa-icon-512.png", "./pwa-icon-maskable.png", "./apple-touch-icon.png"];
-const OPTIONAL = [];
+const FILES = ["apple-touch-icon.png","help.html","index.html","instruction.html","manifest.webmanifest","paper.html","pwa-icon-192.png","pwa-icon-512.png","pwa-icon-maskable.png","pwa.js","upscaler.html"];
+const MODELS = {};
 const SCOPE = self.registration.scope;
-const UI_SOURCE = "./upscaler.html";
 const PREFIX = 'velvitty-pwa:' + APP + ':' + encodeURIComponent(SCOPE) + ':';
 const SHELL = PREFIX + VERSION + ':shell';
-const RUNTIME = PREFIX + VERSION + ':runtime';
-const absolute = path => new URL(path, SCOPE).href;
-const FRAME_ENTRY = absolute('./index.html');
-const isCore = new Set(CORE.map(absolute));
-const MAX_ENTRIES = 64;
-const MAX_BYTES = 4 * 1024 * 1024;
-
-const UI_URL = new URL('./pwa-ui.html', SCOPE).href;
-function uiOnly(source) {
-  source = source.replace(/<!-- Velvitty launch screen -->[\s\S]*?<!-- \/Velvitty launch screen -->/gi, '');
-  source = source.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  source = source.replace(/<(?:iframe|object)\b[^>]*>[\s\S]*?<\/(?:iframe|object)\s*>/gi, '');
-  source = source.replace(/<(?:base|embed)\b[^>]*>/gi, '');
-  source = source.replace(/<meta\b(?=[^>]*http-equiv\s*=\s*["']?refresh)[^>]*>/gi, '');
-  source = source.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-  const policy = `<base href="${new URL(UI_SOURCE, SCOPE).href}"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; font-src 'self' data: https:; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'self'"><style>html{pointer-events:none!important}*{animation-play-state:paused!important;caret-color:transparent!important}</style>`;
-  source = source.replace(/<head\b[^>]*>/i, tag => tag + policy);
-  return source.replace(/<body\b/i, '<body inert');
+const asset = path => new URL(path, SCOPE).href;
+const files = new Map(FILES.map(file => [asset(file),file]));
+const shellURLs = [...files.keys()];
+const entry = files.has(asset('index.html')) ? 'index.html' : 'studio.html';
+const models = new Map(Object.entries(MODELS).map(([file,meta])=>[asset(file),meta]));
+// Embedded at build time. Only cache the declared static URLs for this scope.
+const ESTIMATES = {"apple-touch-icon.png":1571,"help.html":24205,"index.html":53273,"instruction.html":60035,"manifest.webmanifest":732,"paper.html":196189,"pwa-icon-192.png":1635,"pwa-icon-512.png":5156,"pwa-icon-maskable.png":4675,"pwa.js":14142,"upscaler.html":419594};
+const MiB = 1024 * 1024;
+const isFull = e => e?.name === 'QuotaExceededError' || e?.code === 'space';
+function spaceError(required, free) {
+  const mb = n => Math.ceil(n / MiB);
+  const detail = Number.isFinite(free) ? ' (필요 약 '+mb(required)+' MiB, 사용 가능 약 '+Math.floor(free/MiB)+' MiB)' : '';
+  return Object.assign(Error('브라우저 저장 공간이 부족합니다'+detail+'. 공간을 확보한 뒤 다시 열어 주세요.'), {code:'space'});
 }
-async function saveStaticUI(response) {
-  if (!response.ok || response.redirected || !response.headers.get('content-type')?.includes('text/html')) return;
-  if (Number(response.headers.get('content-length') || 0) > MAX_BYTES) return;
-  const html = await response.text();
-  if (html.length > MAX_BYTES) return;
-  const cache = await caches.open(SHELL);
-  await cache.put(UI_URL, new Response(uiOnly(html), {headers: {'Content-Type': 'text/html; charset=utf-8'}}));
+async function checkSpace(bytes, entries) {
+  if (!bytes) return;
+  let info;
+  try { info = await self.navigator?.storage?.estimate() } catch {}
+  if (!Number.isFinite(info?.quota) || !Number.isFinite(info.usage)) return;
+  const free = Math.max(0, info.quota - info.usage);
+  // The active version cannot be counted as reclaimable during installation.
+  const required = Math.ceil(bytes * 1.03) + entries * 8192;
+  if (free < required) throw spaceError(required, free);
 }
-async function refreshUI() {
-  try {
-    await saveStaticUI(await fetch(new URL(UI_SOURCE, SCOPE), {cache: 'no-store'}));
-  } catch (_) { /* Preserve the last static UI background when the network is down. */ }
+function failure(e) {
+  if (isFull(e)) return {code:'space', reason:e.code === 'space' ? e.message : spaceError().message};
+  return {code:e?.code === 'storage' ? 'storage' : 'download',
+    reason:(e?.message || '오프라인 저장에 실패했습니다.').slice(0,160)};
 }
-
-self.addEventListener('install', event => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(SHELL);
-    await cache.addAll(CORE.map(path => new Request(absolute(path), {cache: 'reload'})));
-    if (FRAME_ENTRY) await cache.add(new Request(FRAME_ENTRY, {cache: 'reload'}));
-    await refreshUI();
-    // Optional documentation can fail independently without disabling the app shell.
-    await Promise.allSettled(OPTIONAL.map(async path => {
-      const response = await fetch(new Request(absolute(path), {cache: 'reload'}));
-      if (response.ok && !response.redirected && Number(response.headers.get('content-length') || 0) <= MAX_BYTES) await cache.put(absolute(path), response);
-    }));
-  })());
-  // An update waits until open work is closed, or the user presses Update.
-});
-self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    const names = await caches.keys();
-    await Promise.all(names.filter(name => name.startsWith(PREFIX) && name !== SHELL && name !== RUNTIME).map(name => caches.delete(name)));
-    
-    await self.clients.claim();
-  })());
-});
-self.addEventListener('message', event => {
-  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
-  if (event.data?.type === 'REFRESH_UI') event.waitUntil(refreshUI());
-});
-async function cached(key) {
-  return (await caches.open(RUNTIME)).match(key).then(value => value || caches.open(SHELL).then(cache => cache.match(key)));
-}
-async function remember(key, response) {
-  if (!response.ok || response.redirected || response.status === 206 || !['basic', 'default'].includes(response.type)) return;
-  if (Number(response.headers.get('content-length') || 0) > MAX_BYTES) return;
-  if ((await response.clone().arrayBuffer()).byteLength > MAX_BYTES) return;
-  if (/no-store|private/i.test(response.headers.get('cache-control') || '')) return;
-  const cache = await caches.open(RUNTIME);
-  await cache.put(key, response);
-  const keys = await cache.keys();
-  await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES)).map(old => cache.delete(old)));
-}
-async function connectionNotice() {
-  const notice = await caches.match(absolute('./offline.html'), {cacheName: SHELL});
-  return notice || new Response(
-    '인터넷 연결 상태가 불안정하여 어플리케이션을 실행할 수 없습니다. 네트워크 환경을 확인해 주세요.',
-    {status: 503, headers: {'Content-Type': 'text/plain; charset=utf-8'}}
-  );
-}
-
-async function navigation(request, key, event) {
-  if (self.navigator?.onLine === false) return connectionNotice();
-
-  // Only cache the small entry shell for apps that have a separate main document.
-  if (key === FRAME_ENTRY) {
-    const entry = await caches.match(FRAME_ENTRY, {cacheName: SHELL});
-    if (entry) return entry;
+async function retry(task, attempts = 3) {
+  for (let n = 0; ; n++) {
+    try { return await task(n) }
+    catch (e) {
+      if (isFull(e) || n+1 >= attempts || self.navigator?.onLine === false) throw e;
+      await new Promise(resolve => setTimeout(resolve, 600 * 2 ** n));
+    }
   }
-
+}
+async function timed(task) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
-  const network = fetch(request, {cache: 'no-store', signal: controller.signal});
-  if (key === absolute(UI_SOURCE) && !new URL(request.url).search) {
-    event.waitUntil(network.then(response => saveStaticUI(response.clone())).catch(() => {}));
-  }
-  try {
-    return await network;
-  } catch (_) {
-    return connectionNotice();
-  } finally {
+  let timer;
+  const reset = () => {
     clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), 45000);
+  };
+  reset();
+  try { return await task(controller.signal, reset) }
+  finally { clearTimeout(timer) }
+}
+async function saveAsset(cache, url) {
+  await retry(() => timed(async signal => {
+    const path = new URL(url).pathname;
+    const r = await fetch(url, {cache:'reload', credentials:'same-origin', signal});
+    if (r.status !== 200 || r.headers.get('cf-mitigated') === 'challenge') throw Error(path+' · HTTP '+r.status);
+    if (r.redirected) {
+      const end = new URL(r.url);
+      if (end.origin !== self.location.origin || end.search ||
+          end.pathname !== path.replace(/(?:index)?\.html$/,''))
+        throw Error(path+' · 예상하지 못한 이동');
+    }
+    const type = r.headers.get('Content-Type') || '';
+    if (/\.html$|\/$/.test(path) && type && !/text\/html|application\/(?:octet-stream|xhtml\+xml)/i.test(type)) throw Error(path+' · HTML 형식 오류');
+    if (!/\.html$|\/$/.test(path) && /text\/html/i.test(type)) throw Error(path+' · 파일 형식 오류');
+    const data = await r.blob();
+    if (!data.size) throw Error(path+' · 빈 응답');
+    // Normalise clean-URL redirects and decoded bodies. Preserve the MIME and CSP.
+    const headers = new Headers(r.headers);
+    for (const key of ['content-encoding','content-length','transfer-encoding','vary','set-cookie']) headers.delete(key);
+    await cache.put(url, new Response(data, {headers}));
+    if (!await cache.match(url)) throw Error(path+' · 저장 확인 실패');
+  }));
+}
+let filling;
+function bundle() {
+  if (!filling) filling = (async () => {
+    const cache = await caches.open(SHELL);
+    const missing = [];
+    for (const url of shellURLs) if (!await cache.match(url)) missing.push(url);
+    const bytes = missing.reduce((sum,url) => sum + (ESTIMATES[url.slice(SCOPE.length)] || 65536), 0);
+    await checkSpace(bytes, missing.length);
+    // Settle all in-flight writes before rejecting an install.
+    for (let i=0; i<missing.length; i+=3) {
+      const group = await Promise.allSettled(missing.slice(i,i+3).map(url => saveAsset(cache,url)));
+      const error = group.find(result => result.status === 'rejected');
+      if (error) throw error.reason;
+    }
+  })().finally(() => { filling = null });
+  return filling;
+}
+async function installShell() {
+  const fresh = !(await caches.keys()).includes(SHELL);
+  try { await bundle() }
+  catch (error) {
+    // Roll back only a newly created candidate, never a working release.
+    if (fresh) try { await caches.delete(SHELL) } catch {}
+    try {
+      const windows = await self.clients.matchAll({includeUncontrolled:true,type:'window'});
+      for (const client of windows) {
+        if (client.url.startsWith(SCOPE) || new URL(client.url).pathname === '/')
+          client.postMessage({type:'YEONY_STORAGE_ERROR',scope:SCOPE,...failure(error)});
+      }
+    } catch {}
+    throw error;
   }
 }
-self.addEventListener('fetch', event => {
-  const request = event.request;
-  const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== new URL(SCOPE).origin || request.headers.has('range')) return;
-  if (url.href === UI_URL) {
-    event.respondWith(caches.open(SHELL).then(async cache => await cache.match(UI_URL) || new Response('<!doctype html><body style=\"margin:0;background:#15151f\"></body>', {headers: {'Content-Type': 'text/html; charset=utf-8'}})));
-    return;
-  }
-  if (!url.href.startsWith(SCOPE)) return;
-  if (/\/(?:api|graphql|auth|login|logout)(?:\/|$)/i.test(url.pathname)) return;
-  const keyURL = new URL(url);
-  keyURL.hash = '';
-  if (request.mode === 'navigate') {
-    // Query strings can contain private image codes. Cache static HTML by path only.
-    keyURL.search = '';
-    if (keyURL.href === SCOPE) keyURL.pathname += 'index.html';
-    event.respondWith(navigation(request, keyURL.href, event));
-    return;
-  }
-  if (!isCore.has(url.href) && (url.search || !/\.(?:html|js|mjs|css|png|jpe?g|webp|svg|ico|woff2?|webmanifest)$/i.test(url.pathname))) return;
-  const refresh = fetch(request).then(async response => { await remember(url.href, response.clone()); return response; });
-  event.waitUntil(refresh.then(() => {}).catch(() => {}));
-  event.respondWith((async () => await cached(url.href) || await refresh)());
+async function removeOld(owned) {
+  // Only the newly activated worker can prune earlier releases.
+  try {
+    for (const key of await caches.keys())
+      if (key !== SHELL && owned(key)) await caches.delete(key).catch(() => {});
+  } catch {}
+}
+self.addEventListener('install', event => event.waitUntil(installShell()));
+
+
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  await removeOld(key => key.startsWith(PREFIX) && /^[a-f0-9]{16}:shell$/.test(key.slice(PREFIX.length)));
+  await self.clients.claim();
+})()));
+async function prepare(port) {
+  let count = 0;
+  const total = models.size;
+  const report = (state,extra={}) => {
+    try { port.postMessage({state,count,total,version:VERSION,...extra}) } catch {}
+  };
+  try {
+    await bundle();
+    if (total) {
+      report('models');
+      const sorted = [...models].sort((a,b) => a[1].bytes-b[1].bytes);
+      await preflightModels(sorted, value => { count=value });
+      for (const [url,meta] of sorted) {
+        const result = await model(url,meta,status => report('models',status));
+        if (result.error) throw result.error;
+        count++;
+        report('models');
+      }
+      await cleanModels();
+    }
+    report('ready');
+  } catch(e) { report('incomplete',failure(e)) }
+}
+self.addEventListener('message',event=>{
+  if(event.data?.type==='YEONY_SAVE_AND_APPLY')event.waitUntil(saveAndActivate(event));
+  if(event.data?.type==='PREPARE' && event.ports[0])event.waitUntil(prepare(event.ports[0]));
 });
+self.addEventListener('fetch',event=>{
+  const req=event.request;
+  if(!['GET','HEAD'].includes(req.method)||req.headers.has('range')||req.headers.has('authorization'))return;
+  const u=new URL(req.url);
+  if(u.origin!==self.location.origin||!u.href.startsWith(SCOPE))return;
+  u.search='';u.hash='';
+  let key=u.href===SCOPE?asset(entry):u.href;
+  if(files.has(key+'.html'))key+='.html';
+  if(!files.has(key)&&!models.has(key))return;
+  event.respondWith((async()=>{
+    let result;
+    if(models.has(key)){
+      const {data}=await model(key,models.get(key));
+      result=new Response(data,{headers:{'Content-Type':'text/javascript; charset=utf-8','Content-Length':String(data.byteLength)}});
+    } else {
+      try{result=await caches.match(key,{cacheName:SHELL})}catch{}
+      if(!result)return fetch(req);
+    }
+    if(req.method==='HEAD')return new Response(null,{status:result.status,headers:result.headers});
+    return result;
+  })());
+});
+
+// A waiting worker is the only participant that can see every same-origin editor.
+let applyingUpdate=false;
+async function saveAndActivate(event){
+  const answer=event.ports?.[0];
+  const tell=(ok,message)=>{try{answer?.postMessage({ok,message})}catch{}};
+  if(!answer || !event.source?.url)return;
+  const source=new URL(event.source.url);
+  if(source.origin!==self.location.origin||(!source.href.startsWith(SCOPE)&&!['/','/index.html'].includes(source.pathname)))return;
+  if(applyingUpdate)return tell(false,'다른 창에서 이미 업데이트를 준비하고 있습니다.');
+  applyingUpdate=true;
+  const job=crypto.randomUUID(), until=Date.now()+60000;
+  const editors=async()=>{
+    const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    return clients.filter(client=>{
+      const u=new URL(client.url);
+      u.search='';u.hash='';
+      if(!u.href.startsWith(SCOPE))return false;
+      const path=u.href.slice(SCOPE.length);
+      const target=FILES.find(name=>['app.html','dist/index.html','illustracy.html','chordity.html','posity.html','analog-soul-dsp.html','upscaler.html'].includes(name))||'index.html';
+      return path===target||path+'.html'===target||(target==='index.html'&&path==='')||(target==='dist/index.html'&&path==='dist/');
+    });
+  };
+  const busy='작업창에서 저장 완료를 확인하지 못했습니다. 작업을 직접 저장하고 창을 다시 열어 주세요.';
+  const ask=(client,phase)=>new Promise((resolve,reject)=>{
+    const channel=new MessageChannel();
+    const done=err=>{clearTimeout(timer);channel.port1.close();err?reject(err):resolve()};
+    const timer=setTimeout(()=>done(Error(busy)),Math.max(1,until-Date.now()));
+    channel.port1.onmessage=e=>done(e.data?.ok?null:Error(e.data?.message||busy));
+    channel.port1.onmessageerror=()=>done(Error(busy));
+    try{client.postMessage({type:'YEONY_SAVE_WORK',phase,job,until},[channel.port2])}catch{done(Error(busy))}
+  });
+  let clients=[];
+  try{
+    clients=await editors();
+    const check=async()=>{
+      const now=await editors();
+      if(Date.now()>=until||now.length!==clients.length||clients.some(c=>!now.some(n=>n.id===c.id)))
+        throw Error('작업창이 변경되었습니다. 다시 시도해 주세요.');
+    };
+    await Promise.all(clients.map(c=>ask(c,'save')));
+    await check();
+    await Promise.all(clients.map(c=>ask(c,'arm')));
+    await check();
+    await self.skipWaiting();
+    tell(true,'저장을 확인했습니다. 업데이트를 적용합니다.');
+  }catch(error){
+    for(const c of clients)try{c.postMessage({type:'YEONY_SAVE_WORK',phase:'cancel',job})}catch{}
+    tell(false,error.message||busy);
+  }finally{applyingUpdate=false}
+}
