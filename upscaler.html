@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Upscaly: 무손실 지향 확대기 v1.4.0</title>
+<title>Upscaly: 무손실 지향 확대기 v1.4.1</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@300;400;600&display=swap" rel="stylesheet">
@@ -257,7 +257,7 @@ dialog .detail.warn{color:var(--warn)}
   .bar .btn{padding:0 9px}
   .brand{padding-right:10px}
 }
-@media (max-width:720px){.brand .sub{display:none}}   /* 좁은 화면: 「Upscaly v1.4.0」만 (버튼이 다음 줄로 밀리지 않게) */
+@media (max-width:720px){.brand .sub{display:none}}   /* 좁은 화면: 「Upscaly v1.4.1」만 (버튼이 다음 줄로 밀리지 않게) */
 @media (max-width:500px){
   .bar{gap:8px}
   .brand{gap:5px}
@@ -290,7 +290,7 @@ dialog .detail.warn{color:var(--warn)}
         <rect class="b" x="7.6" y="7.6" width="11.15" height="11.15" rx="1.75"/>
       </svg>
       <span class="name">Upscaly<span class="sub">: 무손실 지향 확대기</span></span>
-      <span class="ver num" title="버전">v1.4.0</span>
+      <span class="ver num" title="버전">v1.4.1</span>
     </div>
     <div class="readout num" id="readout">이미지를 열어 시작하세요.</div>
     <div class="acts">
@@ -382,6 +382,10 @@ dialog .detail.warn{color:var(--warn)}
           <option value="1">1방향 (빠름)</option>
           <option value="4">4방향 (뒤집기 · 4배 시간)</option>
           <option value="8">8방향 (가장 정확 · 8배 시간)</option>
+        </select></label>
+        <label class="row" id="cnnDownRow" hidden><span class="rowhead">작은 그림을 만든 방식</span><select id="cnnDown">
+          <option value="srgb">보통 방식 (대부분의 프로그램 · 화면 캡처)</option>
+          <option value="lin">선형광으로 줄인 그림</option>
         </select></label>
         <p class="hint" id="cnnNote" hidden></p>
         <label class="check"><input type="checkbox" id="staged"><span>단계로 나눠 확대</span></label>
@@ -2953,10 +2957,24 @@ function ENGINE_FACTORY() {
   }
   function cnnMode() { return CNN_FORCE_JS ? "js" : CNNW_STATE === 1 ? "wasm" : CNNW_STATE === 2 ? "js" : "?"; }
   function cnnForceJS(on) { CNN_FORCE_JS = !!on; }           // 시험용: WebAssembly가 있어도 JS 판으로 계산
-  /* 가중치 등록. meta: { scale, R, layers: [{ cin, cout, prelu }] }, bin: ArrayBuffer(float32 LE — 층마다 가중치[출력][ky][kx][입력] · 치우침 · PReLU 기울기) */
+  /* 가중치 등록. meta: { scale, R, planes, layers: [{ cin, cout, prelu }] }, bin: ArrayBuffer(float32 LE — 층마다 가중치[출력][ky][kx][입력] · 치우침 · PReLU 기울기)
+     축소 평면(planes에 "down" — 입력의 마지막 채널): 작은 그림이 sRGB 값 그대로 줄었으면 1, 선형광으로 줄었으면 0을 그림 전체에 준다. 값이 하나뿐이라
+     첫 층의 치우침에 접을 수 있다: b′ = b + d · Σ(그 채널의 아홉 무게). 두 벌(열쇠 = sRGB, 열쇠 + CNN_LIN = 선형광)로 올리고 합성곱은 그 채널 없이 돈다 — 계산량이 늘지 않는다. */
+  const CNN_LIN = "~lin";
   function cnnSetModel(key, meta, bin) {
-    const f = new Float32Array(bin), layers = []; let p = 0;
+    const f = new Float32Array(bin), layers = [], down = !!meta.planes && meta.planes.includes("down"); let p = 0, lin0 = null;
     for (const l of meta.layers) {
+      if (down && !layers.length) {                          // 첫 층: 마지막 입력 채널(축소 평면)을 떼어 치우침에 접는다
+        const co = l.cout, ca = l.cin, ci = ca - 1, n9 = 9 * ci, co4 = (co + 3) & ~3, w = new Float32Array(n9 * co4), b0 = new Float32Array(co4), b1 = new Float32Array(co4);
+        for (let k = 0; k < co; k++) {
+          let sd = 0; const pk = p + k * 9 * ca;
+          for (let t = 0; t < 9; t++) { for (let c = 0; c < ci; c++) w[(t * ci + c) * co4 + k] = f[pk + t * ca + c]; sd += f[pk + t * ca + ci]; }
+          b0[k] = f[p + co * 9 * ca + k]; b1[k] = b0[k] + sd;
+        }
+        p += co * 9 * ca + co;
+        let a = null; if (l.prelu) { a = new Float32Array(co4); for (let k = 0; k < co; k++) a[k] = f[p + k]; p += co; }
+        layers.push({ ci, co, co4, w, b: b1, a }); lin0 = { ci, co, co4, w, b: b0, a }; continue;
+      }
       const co = l.cout, ci = l.cin, n9 = 9 * ci, co4 = (co + 3) & ~3, w = new Float32Array(n9 * co4), b = new Float32Array(co4);
       for (let k = 0; k < co; k++) for (let t = 0; t < n9; t++) w[t * co4 + k] = f[p + k * n9 + t];   // [출력][탭] → [탭][출력] (출력 넷을 한 벡터로)
       p += co * n9; for (let k = 0; k < co; k++) b[k] = f[p + k]; p += co;
@@ -2966,7 +2984,8 @@ function ENGINE_FACTORY() {
     if (p !== f.length) throw new Error("학습 복원 가중치의 길이가 구조와 다릅니다");
     for (let i = 0; i + 1 < layers.length; i++) if (layers[i].co4 !== layers[i + 1].ci) throw new Error("학습 복원 층의 채널 수가 맞지 않습니다");
     CNNS.set(key, { key, s: meta.scale, R: meta.R, cin: layers[0].ci, layers });
-    if (CNNW) CNNW.models.delete(key);
+    if (lin0) CNNS.set(key + CNN_LIN, { key: key + CNN_LIN, s: meta.scale, R: meta.R, cin: lin0.ci, layers: [lin0].concat(layers.slice(1)) });
+    if (CNNW) { CNNW.models.delete(key); CNNW.models.delete(key + CNN_LIN); }
   }
   function cnnHas(key) { return CNNS.has(key); }
   function cnnConvJS(x, W, H, ci, w, b, a, co4, y) {         // 3×3 합성곱 한 층(사방 1씩 줄어든다) + PReLU — conv.c와 같은 차례
@@ -3134,12 +3153,12 @@ function ENGINE_FACTORY() {
      망은 색과 불투명도를 따로 본다 — 미리곱 색을 그대로 넣으면 망이 비선형이라 색·알파의 가장자리가 다르게 서서 반투명 경계의 색이 틀어진다
      (한 가지 색 도형의 경계에서 44단계). 곧은 색은 경계에서도 그 색 그대로라 망이 건드릴 것이 없다. 번지게 채우는 것은 투명한 쪽의
      뜻 없는 색(보통 검정)이 망의 받는 범위 안에 들어와 경계를 만들지 않게 하려는 것이다. */
-  function straightPlanes(P, A, cw, ch, K) {
+  function straightPlanes(P, A, cw, ch, K, K2) {
     const n = cw * ch, S = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], known = new Uint8Array(n);
     for (let i = 0; i < n; i++) { const a = A[i]; if (a >= 24 / 255) { S[0][i] = P[0][i] / a; S[1][i] = P[1][i] / a; S[2][i] = P[2][i] / a; known[i] = 1; } }
     let front = [];
     for (let i = 0; i < n; i++) if (!known[i]) front.push(i);
-    for (let it = 0; it < K && front.length; it++) {
+    const spread = (K) => { for (let it = 0; it < K && front.length; it++) {
       const got = [], rest = [];
       for (const i of front) {
         const x = i % cw, y = (i - x) / cw; let r = 0, g = 0, b = 0, m = 0;
@@ -3149,15 +3168,23 @@ function ENGINE_FACTORY() {
       }
       for (let k = 0; k < got.length; k += 4) { const i = got[k]; S[0][i] = got[k + 1]; S[1][i] = got[k + 2]; S[2][i] = got[k + 3]; known[i] = 1; }
       front = rest;
+    } };
+    spread(K);
+    /* 둘레 K 화소 안에 짙은 색이 없는 옅은 곳(은은한 빛무리·그림자, 통째로 옅은 그림): 빌릴 색이 없으니 거친 값이라도 제 색을 쓰고, 그 색을 투명한 쪽으로 K2 화소 번지게 한다
+       (두지 않으면 검정으로 남아 흰 빛무리가 검게 나왔다). 정하는 데 보는 둘레는 K + K2 — 타일 여백(srcRect의 kA)이 그만큼 있다 */
+    if (front.length) {
+      const rest = []; let m = 0;
+      for (const i of front) { const a = A[i]; if (a > 0) { for (let c = 0; c < 3; c++) { const v = P[c][i] / a; S[c][i] = v > 1 ? 1 : v; } known[i] = 1; m++; } else rest.push(i); }
+      front = rest; if (m) spread(K2);
     }
     return S;
   }
   /* 결과 좌표의 영역 (X0, Y0, W, H)에 대한 채널 평면들(색 3장 + 알파가 있으면 1장, 색은 미리곱).
      망의 배율 s가 목표 배율과 같으면 그대로, 크면(1.25×·1.5×·넓이 배율) 넓이 평균으로 줄이고, 작으면(6×·8×·12×) Catmull-Rom으로 마저 키운다 */
   function cnnRegion(cfg, cr, cw, ch, cx0, cy0, sx, sy, X0, Y0, W, H) {
-    const M = CNNS.get(cfg.cnn.key);
+    const M = (cfg.cnn.d === 0 && CNNS.get(cfg.cnn.key + CNN_LIN)) || CNNS.get(cfg.cnn.key);   // d: 축소 평면(0 = 선형광으로 줄인 그림). 평면이 없는 가중치는 한 벌뿐이다
     if (!M) throw new Error("학습 복원 모델이 준비되지 않았습니다 (" + cfg.cnn.key + ")");
-    const s = M.s, fx = sx / s, fy = sy / s, q = cfg.cnn.q, tta = cfg.cnn.tta || 1, dg = cfg.cnn.dg || 0, ST = cr.A ? straightPlanes(cr.P, cr.A, cw, ch, M.R + 3) : null;
+    const s = M.s, fx = sx / s, fy = sy / s, q = cfg.cnn.q, tta = cfg.cnn.tta || 1, dg = cfg.cnn.dg || 0, ST = cr.A ? straightPlanes(cr.P, cr.A, cw, ch, M.R + 3, M.R) : null;
     const planesAt = (VX0, VY0, VW, VH) => {                 // s배 좌표 사각형의 평면들
       if (!cr.A) return cnnRect(M, cr.P, cw, ch, cx0, cy0, VX0, VY0, VW, VH, cfg.lin, q, tta, dg);
       const col = cnnRect(M, ST, cw, ch, cx0, cy0, VX0, VY0, VW, VH, cfg.lin, q, tta, dg), al = cnnRect(M, [cr.A], cw, ch, cx0, cy0, VX0, VY0, VW, VH, cfg.lin, q, tta, dg)[0];
@@ -3496,7 +3523,7 @@ function srcOtherBytes(cur, all) {
 
 /* ── 설정 스냅숏 — 결과는 만들 때의 설정을 그대로 품는다 (저장·재계산이 늘 같은 결과를 낸다) ── */
 const SET_KEYS = ["scale", "mode", "kernel", "linear", "cons", "clamp", "crAmt", "dcAmt", "dnAmt", "dnRad", "rlIter", "rlSig",
-                  "usAmt", "usRad", "usThr", "usOvr", "wbAmt", "aaAmt", "dbAmt", "staged", "stageWay", "stageMid", "dither8", "texAmt", "look", "popAmt", "cnnCls", "cnnTta", "soft", "softW"];
+                  "usAmt", "usRad", "usThr", "usOvr", "wbAmt", "aaAmt", "dbAmt", "staged", "stageWay", "stageMid", "dither8", "texAmt", "look", "popAmt", "cnnCls", "cnnTta", "cnnDown", "soft", "softW"];
 function snapSettings() { const o = {}; for (const k of SET_KEYS) o[k] = st[k]; return o; }
 /* ── 학습 복원 모델 ── 가중치는 이 파일 끝의 CNN_MODELS에 들어 있다(research/learn/pack_models.py가 채운다. 실행 중 외부 접속 없음).
    열쇠 = 종류(g = 일반, 그 밖은 「자동」의 종류) + 망의 배율(2·3·4) + 입력(c = 깨끗한 그림, q = JPEG — 품질을 조건으로 받는다).
@@ -3532,6 +3559,11 @@ function ensureCnn(key) {
   }
   return p;
 }
+/* 작은 그림을 만든 방식(cnnDown) — 학습 복원은 「무엇을 어떻게 줄인 그림인가」를 거꾸로 푼다. 검은 선 옆의 회색 화소 하나도 sRGB 값 그대로 평균한 그림과 선형광으로 평균한
+   그림에서 뜻하는 선의 굵기가 다르다. 흔한 프로그램(브라우저 · 포토샵 · 그림판 · PIL)과 화면 렌더링은 sRGB 값 그대로 섞으므로 그쪽이 기본이다.
+   무른 원본 되살리기는 앱이 스스로 줄인 그림을 망에 넣으므로 사용자의 선택이 아니라 그때의 계산 방식(「선형광에서 계산」)을 따른다. */
+function cnnDownKnown(key) { const m = key && CNN_MODELS[key]; return !!m && !!m.meta.planes && m.meta.planes.includes("down"); }   // 이 가중치가 축소 방식을 입력으로 받는가
+function cnnDownVal(set, src) { return src.softL ? (src.lin ? 0 : 1) : set.cnnDown === "lin" ? 0 : 1; }
 function linOf(set) { return set.mode === "area" ? Math.sqrt(set.scale) : set.scale; }
 /* 나눠 확대 — 체크·나누는 방식·단계 사이 선명화는 사용자가 정한 대로 동작한다(더 나빠도 켜면 나눈다).
    모든 커널·배율에서 쓸 수 있고 1×만 나눌 배율이 없다. 체크의 처음 값은 사진을 읽을 때 그 사진에서 재서 정하고,
@@ -3687,7 +3719,7 @@ function softItemsBytes() { let b = 0; for (const v of SOFT_ITEMS.values()) b +=
    ③ 줄인 조각의 옥타브 비 k2_r — 줄이고도 무르면(완만한 흐림) 흐림·JPEG용 가중치가 맞다. */
 var SOFT_G = 240;                                           // 조각 한 변 — 1.5·2·3·4·6·8로 나눠지고 줄인 뒤에도 짝수(24의 배수)
 var SOFT_SET = { scale: 2, mode: "linear", kernel: "cnn", linear: true, cons: 0, clamp: 0, crAmt: 0, dcAmt: 0, dnAmt: 0, dnRad: 2, rlIter: 0, rlSig: 0.6, usAmt: 0, usRad: 0, usThr: 0, usOvr: 0.5,
-                 wbAmt: 0, aaAmt: 0, dbAmt: 0, staged: false, stageWay: "small2", stageMid: 1, dither8: false, texAmt: 0, look: "acc", popAmt: 1, cnnCls: "g", cnnTta: 1, soft: 0, softW: "c" };
+                 wbAmt: 0, aaAmt: 0, dbAmt: 0, staged: false, stageWay: "small2", stageMid: 1, dither8: false, texAmt: 0, look: "acc", popAmt: 1, cnnCls: "g", cnnTta: 1, cnnDown: "lin", soft: 0, softW: "c" };
 var SOFT_L2S = null;
 function softL2S(x) {                                        // 선형광 → sRGB 값(0~1), 표 4096칸을 선형 보간
   if (!SOFT_L2S) { SOFT_L2S = new Float32Array(4098); for (let i = 0; i < 4098; i++) { const v = i / 4096; SOFT_L2S[i] = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; } }
@@ -3856,7 +3888,7 @@ function measTarget() {
 /* 줄인 평면(mw × mh) → 원래 크기(W × H, 정확히 r배 한 것의 왼쪽 위): 학습 복원만 거친다(다른 단계 없음). 타일로 나눠 풀에 맡긴다 */
 async function softRestore(D, DA, mw, mh, W, H, set, jq, p0, p1) {
   const r = softOf(set), set1 = Object.assign({}, set, { kernel: "cnn", scale: r, mode: "linear", staged: false, cons: 0, clamp: 0, usAmt: 0, aaAmt: 0, crAmt: 0,
-                                                       texAmt: 0, look: "acc", dither8: false, soft: 0 });
+                                                       texAmt: 0, look: "acc", dither8: false, soft: 0, cnnDown: set.linear ? "lin" : "srgb" });   // 줄인 것은 앱 자신이다(작업 영역의 넓이 평균)
   const src1 = { key: "soft", d: null, sw: mw, sh: mh, P: D, A: DA, sig8: 0, lin: set.linear, wbGain: [1, 1, 1], steps: [r], ref: null, jq };
   await ensureCnn(cnnKeyFor(set1, jq));
   const cfg = buildCfg(src1, set1, Math.round(mw * r), Math.round(mh * r), !!DA), n = W * H, P = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], A = DA ? new Float32Array(n) : null;
@@ -3998,7 +4030,7 @@ function buildCfg(src, set, dw, dh, hasAlpha) {
     const key = cnnKeyFor(set, src.jq, src.softL);
     if (!key) throw new Error("이 배율에 쓸 학습 복원 모델이 없습니다");
     const m = CNN_MODELS[key].meta;
-    cfg.cnn = { key, s: m.scale, R: m.R, tta: set.cnnTta === 4 || set.cnnTta === 8 ? set.cnnTta : 1, q: (Math.min(98, Math.max(55, src.jq || 98)) - 50) / 50,
+    cfg.cnn = { key, d: cnnDownVal(set, src), s: m.scale, R: m.R, tta: set.cnnTta === 4 || set.cnnTta === 8 ? set.cnnTta : 1, q: (Math.min(98, Math.max(55, src.jq || 98)) - 50) / 50,
                 dg: cfg.pop > 0 ? 5 / 255 : 0 };             // 「체감」이면 셀 격자를 지운다(문턱 5단계 — cnnDegrid). 「정확도」는 망의 결과 그대로   // 품질 조건 값: 배운 범위(55~98) 안으로. JPEG가 아니면 가장 높은 품질로
   }
   if (src.ref) { cfg.rsx = dw / src.ref.sw; cfg.rsy = dh / src.ref.sh; }   // 나눠 확대: 기준은 원본
@@ -4198,7 +4230,7 @@ function cropRectFor(cfg, t) {
   const K = ENGINE.KER[cfg.kernel] || ENGINE.KER.catrom;
   const passes = cfg.cons ? (cfg.clamp ? 2 : 1) : 0;         // 정합 패스마다 여백이 한 겹씩 쌓인다
   const ratio = cfg.rsx ? Math.max(cfg.rsx / cfg.sx, cfg.rsy / cfg.sy) : 1;   // 기준(원본) 화소 1개 = 이 조각 화소 ratio개
-  const kA = cfg.cnn ? cfg.cnn.R + 5 + (cfg.cnn.dg ? 2 : 0) + (cfg.nc === 4 ? cfg.cnn.R + 3 : 0)   // 학습 복원: 망이 받는 범위 R + 남은 배율을 맞추는 리샘플 여유(+ 격자 지우기 필터의 둘레)
+  const kA = cfg.cnn ? cfg.cnn.R + 5 + (cfg.cnn.dg ? 2 : 0) + (cfg.nc === 4 ? 2 * cfg.cnn.R + 3 : 0)   // 학습 복원: 망이 받는 범위 R + 남은 배율을 맞추는 리샘플 여유(+ 격자 지우기 필터의 둘레)
                      : cfg.kernel === "edi" ? 8 : Math.ceil(K.support) + 2;                 //   (알파가 있으면 투명한 곳에 색을 번지게 채우는 거리만큼 더)
   const A = kA + Math.ceil(passes * (ENGINE.AC + 2) * ratio) + 6 + (cfg.tex > 0 ? 10 : 0);   // 질감: 원본 통계 창
   return { x0: x0 - A, y0: y0 - A, w: x1 - x0 + 1 + 2 * A, h: y1 - y0 + 1 + 2 * A };
@@ -5461,7 +5493,7 @@ const ITEM_KEYS = ["uid", "name", "srcCanvas", "srcW", "srcH", "hasAlpha", "cs",
 const st = {
   items: [], idx: -1,
   name: "", srcCanvas: null, srcW: 0, srcH: 0, hasAlpha: false, cs: "srgb", note: "", boxes: [], jgrid: null, jq: null, lossless: false, rm: null,
-  scale: 2, scaleAuto: false, mode: "area", kernel: "edi", linear: true, cons: 1, clamp: 1, crAmt: 0, dcAmt: 0, depth: 8, dither8: true, texAmt: 0, look: "acc", popAmt: 1, cnnCls: "g", cnnTta: 8, uid: 0, soft: 0, softW: "c",
+  scale: 2, scaleAuto: false, mode: "area", kernel: "edi", linear: true, cons: 1, clamp: 1, crAmt: 0, dcAmt: 0, depth: 8, dither8: true, texAmt: 0, look: "acc", popAmt: 1, cnnCls: "g", cnnTta: 8, cnnDown: "srgb", uid: 0, soft: 0, softW: "c",
   staged: false, stageWay: "small2", stageMid: 1, wbAmt: 0, aaAmt: 0, dbAmt: 0,
   dnAmt: 0, dnRad: 3,
   rlIter: 3, rlSig: 0.6,
@@ -5770,7 +5802,7 @@ $("#btnAuto").addEventListener("click", () => {
         (forced ? "학습 복원 · 작은 신경망으로 정함(줄인 그림에서 목표까지 망 한 번 — 검증한 구성 그대로, 다른 보정은 끔)" : p.n + " 기준으로 조정") + " · 색 처리는 그대로";
       AUTO_LAST = { scale: st.scale, mode: st.mode }; updateSizeNote();   // 이 배율 기준으로 정했다
       const seq = ++AUTO_SEQ, itNow = st.items[st.idx];
-      const alive = () => seq === AUTO_SEQ && st.items[st.idx] === itNow;
+      const sc0 = st.scale, md0 = st.mode, alive = () => seq === AUTO_SEQ && st.items[st.idx] === itNow && st.scale === sc0 && st.mode === md0;   // 재는 동안 배율을 바꾸면 그 배율의 측정은 쓸 수 없다
       if (!forced && (!useBig || cnnCls)) {
         autoProgTo(tok, 0.6, 3);                            // 측정 동안 천천히 차오른다
         (async () => {                                      // 그림이면 방향 평활을, 그다음 나눠 확대를 이 사진에서 재서 맞춘다
@@ -5783,7 +5815,7 @@ $("#btnAuto").addEventListener("click", () => {
             say(await autoStage(alive));                    //  검증한 구성 그대로 쓴다)
           }
           if (!took && cnnCls && !mi.jq) say(await autoCnn(cnnCls, alive));   // 깨끗한 그림: 엔진 설정이 다 정해진 뒤에 이 그림에서 견준다
-          if (popSet && alive()) $("#presetNote").textContent += applyAutoPop(popSet);                                    // 바탕이 정해진 뒤에 체감 셋업을 얹는다
+          if (popSet && alive() && st.look === "pop") $("#presetNote").textContent += applyAutoPop(popSet);                                    // 바탕이 정해진 뒤에 체감 셋업을 얹는다
         })().catch((e) => console.warn("자동 측정 실패", e)).finally(() => autoProgEnd(tok, alive()));
       } else { if (popSet) $("#presetNote").textContent += applyAutoPop(popSet); autoProgEnd(tok, true); }
       save();
@@ -5817,6 +5849,7 @@ $("#btnColorAuto").addEventListener("click", () => {
 
 $("#kernel").addEventListener("change", (e) => { st.kernel = e.target.value; markPreset(); syncTexControl(); syncLook(); updateSizeNote(); save(); });
 $("#cnnCls").addEventListener("change", (e) => { st.cnnCls = e.target.value; updateSizeNote(); save(); });
+$("#cnnDown").addEventListener("change", (e) => { st.cnnDown = e.target.value; updateSizeNote(); save(); });
 $("#cnnTta").addEventListener("change", (e) => { st.cnnTta = +e.target.value; updateSizeNote(); save(); });
 /* 학습 복원 커널을 골랐을 때만 모델 선택과 안내를 보인다. 선택지는 이 배율에 가중치가 실린 종류뿐이다.
    종류별 모델은 사용자가 직접 고르거나 「자동」이 고른다(고르지 않으면 일반 모델). 나눠 확대는 함께 쓰지 않는다(망이 원본 해상도 입력을 한 번에 본다). */
@@ -5828,6 +5861,8 @@ function syncCnnControl() {
   const main = on && L > 1, net = on || sOn;                 // main: 커널로서 망을 쓴다 · net: 망이 어디서든 쓰인다(무른 원본 되살리기는 어느 커널에서나 줄인 그림을 망으로 되살린다)
   row.hidden = !net; note.hidden = !net; $("#staged").disabled = on;
   if (tta) { $("#cnnTtaRow").hidden = !net; tta.value = String(st.cnnTta); }   // 모델·방향 평균은 되살리기에도 쓰인다 — 그때도 고를 수 있어야 한다
+  const downRow = $("#cnnDownRow"), downSel = $("#cnnDown");
+  if (downRow && downSel) { downRow.hidden = true; downSel.value = st.cnnDown; }
   if (!net) return;
   // 이 칸이 정하는 학습 복원 단계가 받는 것: 커널로 쓰면 마지막 단계, 아니면 되살리기 단계(줄인 그림 → 원래 크기, softRestore와 같은 조건)
   const [jqIn, Lin] = main ? (itNow ? cnnInputOf(set0, itNow) : [st.jq || null, linOf(set0)]) : sOn ? [softJq(set0, itNow), sr] : [null, 0];
@@ -5841,6 +5876,10 @@ function syncCnnControl() {
   sel.value = have.includes(st.cnnCls) ? st.cnnCls : "g";
   const key = Lin > 1 ? cnnKeyFor(set0, jqIn, Lin) : null, num = (v) => v.toFixed(2).replace(/\.?0+$/, ""), sk = key ? CNN_MODELS[key].meta.scale : 0;
   const ttaTxt = st.cnnTta > 1 ? " 방향 평균 " + st.cnnTta + "방향: 그림을 뒤집고 돌려 " + st.cnnTta + "번 계산해 평균합니다(더 정확하고 시간은 " + st.cnnTta + "배)." : "";
+  const asks = main && !(sOn && Lin !== L) && cnnDownKnown(key);   // 줄인 그림에서 한 번에 갈 때는 앱이 줄인 방식이 정해져 있다 — 물을 것이 없다
+  if (downRow) downRow.hidden = !asks;
+  const downTxt = !asks ? "" : st.cnnDown === "lin" ? " 선형광으로 평균해 줄인 그림으로 보고 되살립니다 — 보통 방식으로 줄인 그림에 쓰면 어두운 선이 굵어집니다."
+                                                    : " 색 값을 그대로 섞어 줄인 그림(대부분의 프로그램 · 화면 캡처)으로 보고 되살립니다.";
   const jsTxt = CNN_MODE === "js" ? " 이 브라우저는 WebAssembly SIMD를 쓸 수 없어 느린 경로로 계산합니다(결과는 같습니다)." + (st.cnnTta > 1 ? " 방향 평균을 1방향으로 낮추면 그만큼 빨라집니다." : "") : "";
   if (!main) {                                               // 커널로는 망을 쓰지 않는다(다른 커널이거나 1×)
     note.textContent = (on ? "1×에서는 확대하지 않으므로 커널로는 망을 쓰지 않습니다." : "") +
@@ -5856,7 +5895,7 @@ function syncCnnControl() {
        : sQ1 && !st.jq ? (/q$/.test(key) ? "무른 원본 되살리기(줄이지 않음): 흐림·JPEG용 가중치를 가장 높은 품질 조건으로 씁니다." : "흐림·JPEG용 가중치가 없어 깨끗한 그림용 가중치를 씁니다.")
        : /q$/.test(key) ? (st.jq ? "JPEG 파일이라 품질(약 " + st.jq + ")을 알려 주는 JPEG용 가중치를 씁니다." : "깨끗한 그림용 가중치가 없어 JPEG용 가중치를 품질 100으로 씁니다.")
                         : (st.jq ? "JPEG용 가중치가 없어 깨끗한 그림용 가중치를 씁니다." : "깨끗한 그림용 가중치를 씁니다.")) +
-      " 가중치는 이 파일 안에 있고 외부에 접속하지 않습니다. 나눠 확대는 함께 쓰지 않습니다." + ttaTxt + jsTxt;
+      downTxt + " 가중치는 이 파일 안에 있고 외부에 접속하지 않습니다. 나눠 확대는 함께 쓰지 않습니다." + ttaTxt + jsTxt;
 }
 /* 무른 원본 되살리기 — 그림마다 따로 두는 설정이라 그림을 바꿀 때마다 그 그림의 값으로 맞춘다. 최근접·픽셀아트에서는 쓰지 않는다 */
 var SOFT_HINT = "화소 수에 견줘 담긴 것이 적은 그림(이미 한 번 키운 그림, 키워 놓은 화면을 찍은 것)은 그대로 키우면 무른 채로 커집니다. 담긴 만큼의 크기로 먼저 줄인 다음 학습 복원으로 되살리면 또렷해집니다. 흐리기만 한 그림은 줄이지 않고 흐림용 가중치를 쓸 수 있습니다. 선명한 원본에 쓰면 세부를 잃습니다. 그림마다 따로 정합니다(그림을 연 뒤에 고릅니다). 「자동」을 누르면 이 칸은 「자동」이 정한 값이 됩니다 — 2×에서는 그 그림을 재서 ⅔·½ 가운데 하나를 켜거나 끄고, 다른 배율에서는 끈 채 무른 그림으로 보이는지만 알려 줍니다.";
@@ -5951,7 +5990,7 @@ function save() {
   try {
     localStorage.setItem("upscaler.v1", JSON.stringify({
       scale: st.scale, scaleAuto: !!st.scaleAuto, mode: st.mode, kernel: st.kernel, linear: st.linear, staged: st.staged, stageWay: st.stageWay, stageMid: st.stageMid, wbAmt: st.wbAmt, aaAmt: st.aaAmt, dbAmt: st.dbAmt, cons: st.cons, clamp: st.clamp, crAmt: st.crAmt, dcAmt: st.dcAmt, depth: st.depth, dnAmt: st.dnAmt, dnRad: st.dnRad, rlIter: st.rlIter, rlSig: st.rlSig,
-      usAmt: st.usAmt, usRad: st.usRad, usThr: st.usThr, usOvr: st.usOvr, dither8: !!st.dither8, texAmt: st.texAmt, look: st.look, popAmt: st.popAmt, cnnCls: st.cnnCls, cnnTta: st.cnnTta, colorSep: 1
+      usAmt: st.usAmt, usRad: st.usRad, usThr: st.usThr, usOvr: st.usOvr, dither8: !!st.dither8, texAmt: st.texAmt, look: st.look, popAmt: st.popAmt, cnnCls: st.cnnCls, cnnTta: st.cnnTta, cnnDown: st.cnnDown, colorSep: 1
     }));
   } catch (e) {}
 }
@@ -5966,6 +6005,7 @@ try {
 } catch (e) {}
 if (!SCALES.some((x) => x.v === st.scale)) st.scale = 2;   // 예전 버전에 저장된 배율 정리
 if (st.cnnTta !== 1 && st.cnnTta !== 4 && st.cnnTta !== 8) st.cnnTta = 8;
+if (st.cnnDown !== "lin") st.cnnDown = "srgb";
 if (!(st.popAmt >= 0 && st.popAmt <= 1.5)) st.popAmt = 1;
 applyStateToControls();
 
@@ -6121,7 +6161,7 @@ function areaWeights1D(n, m) {                               // n → m 면적 �
   }
   return W;
 }
-function stageProbe(it, L) {
+function stageProbe(it, L, srgb) {                           // srgb: 선형광 대신 sRGB 값 그대로 평균해 줄인다(학습 복원의 축소 방식 가정과 맞출 때)
   const side = Math.min(it.srcW, it.srcH), want = Math.min(side, Math.max(384, Math.min(768, Math.round(64 * L))));
   const g = Math.floor(want / L);
   if (g < 12) return null;                                   // 사진이 너무 작으면 잴 수 없다
@@ -6130,13 +6170,14 @@ function stageProbe(it, L) {
   const x0 = (it.srcW - G) >> 1, y0 = (it.srcH - G) >> 1;
   const gt = it.srcCanvas.getContext("2d", { willReadFrequently: true }).getImageData(x0, y0, G, G).data;
   const W1 = areaWeights1D(G, g), low = new Uint8ClampedArray(g * g * 4);
-  const enc = (v) => Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255);
+  const enc = srgb ? Math.round : (v) => Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255), D = srgb ? null : S2L;
   for (let y = 0; y < g; y++) for (let x = 0; x < g; x++) {
     let r = 0, gg = 0, b = 0, a = 0;
     const wy = W1[y], wx = W1[x];
     for (let j = 0; j < wy.length; j += 2) for (let i = 0; i < wx.length; i += 2) {
       const w = wy[j + 1] * wx[i + 1], o = (wy[j] * G + wx[i]) * 4;
-      r += w * S2L[gt[o]]; gg += w * S2L[gt[o + 1]]; b += w * S2L[gt[o + 2]]; a += w * gt[o + 3];
+      if (D) { r += w * D[gt[o]]; gg += w * D[gt[o + 1]]; b += w * D[gt[o + 2]]; } else { r += w * gt[o]; gg += w * gt[o + 1]; b += w * gt[o + 2]; }
+      a += w * gt[o + 3];
     }
     const o = (y * g + x) * 4; low[o] = enc(r); low[o + 1] = enc(gg); low[o + 2] = enc(b); low[o + 3] = Math.round(a);
   }
@@ -6306,14 +6347,17 @@ function cnnSetFor(cnnCls) {                                 // 지금 설정에
   for (const [sk, k] of Object.entries(PKEYS)) cnn[k] = pv(p, sk);
   return cnn;
 }
+/* 재는 동안 사용자가 견주던 설정을 바꿨는가 — 바꿨으면 그 측정은 지금 설정의 것이 아니므로 적용하지 않는다(목표·체감 세기·질감·디더·방향 평균처럼 견줌과 상관없는 설정은 보지 않는다) */
+const MEAS_KEYS = [...Object.values(PKEYS), "scale", "mode", "linear", "staged", "stageWay", "stageMid", "cnnCls", "cnnDown", "soft", "softW"];
+function measMoved(snap) { return MEAS_KEYS.some((k) => st[k] !== snap[k]); }
 async function autoCnn(cnnCls, alive = () => true) {
-  const [it, base] = measTarget(), L = linOf(base), cnn = cnnSetFor(cnnCls), cnnM = Object.assign({}, cnn, { soft: base.soft });   // cnnM: 재는 그림에 대는 설정
+  const snap = snapSettings(), [it, base] = measTarget(), L = linOf(base), cnn = cnnSetFor(cnnCls), cnnM = Object.assign({}, cnn, { soft: base.soft });   // cnnM: 재는 그림에 대는 설정
   const rb = st.scaleAuto ? renderBudget(st.scale, st.mode, cnn) : null;
   if (rb && !rb.ok) return "학습 복원은 이 배율에서 렌더링이 보장되지 않아 쓰지 않음";
   let note = "";
   if (it.jq) note = "JPEG 파일 · 품질 약 " + it.jq;
   else {
-    const probe = stageProbe(it, L);
+    const probe = stageProbe(it, L, cnnDownKnown(cnnKeyFor(cnnM, null)) && cnnM.cnnDown !== "lin");
     if (probe) {
       QUIET++;
       try {
@@ -6325,8 +6369,9 @@ async function autoCnn(cnnCls, alive = () => true) {
     }
   }
   if (!alive()) return null;
+  if (measMoved(snap)) return "재는 동안 설정이 바뀌어 학습 복원은 적용하지 않음(「자동」을 다시 누르면 다시 잽니다)";
   const said = $("#presetNote").textContent;                 // 「자동: …」 안내문 — 설정이 학습 복원 프리셋과 같아져도 프리셋 설명으로 덮이지 않게 지킨다
-  Object.assign(st, cnn); STAGE_SEQ++;
+  Object.assign(st, cnnSetFor(cnnCls)); STAGE_SEQ++;         // 재기 전의 설정(cnn)이 아니라 지금 설정 위에 — 그새 바꾼 목표·디더 등은 그대로 둔다
   if (rb) { TC_AUTO_CAP = Math.max(4e6, rb.capPx); tcTrim(); }   // 배율 자동: 캐시 상한을 실제로 쓰는 설정의 보장 조건으로 다시 맞춘다
   applyStateToControls(); $("#preset").value = ""; $("#presetNote").textContent = said; updateSizeNote(); save();
   return "최종 선택은 학습 복원(" + CNN_CLS_LABEL[cnnCls].replace(/ \(.*$/, "") + " 가중치, 검증에서 채택한 종류·배율" + (note ? " · " + note : "") + ")";
@@ -6371,7 +6416,7 @@ async function probeMetrics(it, probe, set) {                 // 측정용 전�
   return { psnr: 10 * Math.log10(65025 / Math.max(e2 / n, 1e-9)), dir: edgeDirErr(out, gt, probe.G, probe.G) };
 }
 async function autoAA(cls, alive = () => true) {        // alive: 측정이 끝났을 때 아직 같은 그림·같은 자동 요청인지
-  const [it, base] = measTarget(), L = linOf(base);
+  const snap = snapSettings(), [it, base] = measTarget(), L = linOf(base);
   if (cls === "photo" || cls === "pixel" || !(L > 1) || !(base.aaAmt > 0)) return null;   // 그림 종류에서만
   const probe = stageProbe(it, L);
   if (!probe) return null;
@@ -6383,6 +6428,7 @@ async function autoAA(cls, alive = () => true) {        // alive: 측정이 끝�
     let best = b0;
     for (const x of res) if (x.dir <= b0.dir * 1.10 + 1e-9 && x.psnr > best.psnr + 0.005) best = x;   // 계단 10% 안에서 충실도 최대
     if (!alive()) return null;                               // 그사이 다른 그림을 열었거나 자동을 다시 눌렀으면 적용하지 않는다
+    if (measMoved(snap)) return "재는 동안 설정이 바뀌어 방향 평활은 그대로 둠";
     st.aaAmt = Math.round(base.aaAmt * best.r * 1000) / 1000;
     applyStateToControls(); updateSizeNote(); save();
     return "방향 평활 " + Math.round(best.r * 100) + "% — 이 그림에서 측정" + (best === b0 ? "(기본값이 가장 나음)"
@@ -6391,7 +6437,7 @@ async function autoAA(cls, alive = () => true) {        // alive: 측정이 끝�
 }
 /* 「자동」 버튼 — 모든 나누는 방식을 이 사진에서 재서 가장 나은 쪽으로 체크와 방식을 맞춘다 */
 async function autoStage(alive = () => true) {
-  const [it, base] = measTarget(), L = linOf(base);
+  const snap = snapSettings(), [it, base] = measTarget(), L = linOf(base);
   if (!(L > 1) || base.kernel === "cnn") return null;        // 학습 복원은 나누지 않는다
   const probe = stageProbe(it, L);
   if (!probe) return null;
@@ -6409,6 +6455,7 @@ async function autoStage(alive = () => true) {
       if (!best || v > best.v) best = { key: k, v };              // 방식끼리는 가장 높은 것
     }
     if (!alive()) return null;                                    // 그사이 다른 그림·다른 자동 요청이면 적용하지 않는다
+    if (measMoved(snap)) return "재는 동안 설정이 바뀌어 나눠 확대는 그대로 둠";
     st.staged = !!best && best.v > single + 0.005; STAGE_SEQ++;   // 한 번에 확대보다 나을 때만 켠다
     if (st.staged) st.stageWay = best.key;
     if (st.scaleAuto) { const r = renderBudget(st.scale, st.mode); if (r.ok) { TC_AUTO_CAP = Math.max(4e6, r.capPx); tcTrim(); } }   // 바뀐 계획에 맞춘 캐시 상한
