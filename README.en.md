@@ -1,11 +1,11 @@
 <p align="right"><a href="README.md">한국어</a> · <b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.zh.md">中文</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a></p>
 
-# 🔍 Upscaly: Lossless-Oriented Upscaler (무손실 지향 확대기) `v1.4.1`
+# 🔍 Upscaly: Lossless-Oriented Upscaler (무손실 지향 확대기) `v1.4.2`
 
 An image upscaler that aims to be lossless. It runs as a single file (`upscaler.html`) and does all of its computation inside the browser.
 There is nothing to install and nothing to upload. The weights used by learned restoration are inside this file too. Your images never leave your device.
 
-Current version **v1.4.1** · what changed is in [12. Changelog](#12-changelog). Development sources, tests and research material are in the [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev) repository.
+Current version **v1.4.2** · what changed is in [12. Changelog](#12-changelog). Development sources, tests and research material are in the [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev) repository.
 
 **Contents**
 
@@ -1059,7 +1059,7 @@ The remaining bottlenecks are DCCI interpolation (per channel), consistency corr
 
 The invariants are measured with 8-bit dithering on (default). Apart from the staged-upscaling alpha item, they are the same as v1.0.0. The 29 in the table is the number of upscaling presets (leaving out the four correction-only · 1× presets) and is the value up to v1.3.1. In v1.4.0 the preset 「Learned restoration · small neural network」 was added, making 30 upscaling presets, and the test runs all 30 (the output text of the test still says 29). Since gray matching was added, grayscale preservation is 0 for this preset as well ([4.24](#424-gray-matching)). The invariants of learned restoration (agreement with the reference implementation, tile seams, determinism, alpha, gray matching) are checked separately by `cnn_engine.js`. Other tests:
 
-| Test | Contents | v1.4.1 |
+| Test | Contents | v1.4.2 |
 |---|---|---|
 | `e2e_presets.js` | Processing 8 presets + 8 · 16-bit saving | ✓ 8, 45,711 · 239,731 bytes (8-bit is +5% from v1.0.0's 43,446 due to dither) |
 | `engine_regression.js` | 16-bit output · statistics of 134 combinations compared against the baseline | 134/134 byte-identical |
@@ -1605,6 +1605,15 @@ The 92 sharp originals (area average and its JPEG) were not touched, and the mea
 ---
 
 ## 12. Changelog
+
+### v1.4.2 — Fix for endless recomputation when viewing large results
+
+- **Computation now finishes even when more tiles are visible than the cache can hold.** When a large result was viewed fitted to the window and moved slightly, newly computed tiles pushed out visible ones, which were then computed again, over and over. Now only as many tiles as fit in the cache together are computed, and then it stops. In a test with all 20 tiles visible, 239 computations dropped to 5.
+- **The memory estimate for learned restoration at 6 · 8 · 12× was far too high and is fixed.** With automatic scale, learned restoration was sometimes skipped because rendering was said not to be guaranteed, even though the image fit comfortably.
+- **The time estimate is shown only from a speed measured under the same conditions.** After processing with a fast kernel and switching to learned restoration, the estimate came out several times too short. Now it appears only when the kernel, scale and direction averaging are the same.
+- When saving as PNG, the progress bar moves with every tile. Once 「Auto」 has chosen learned restoration, the measurement for 「Upscale in stages」, which would not be used, is skipped.
+- Learned-restoration results carried over with 「Save and update」 can still be drawn and saved in a version whose weights have changed.
+- Upscaling results are byte-identical to v1.4.1.
 
 ### v1.4.1 — Fixes for faint transparency and for settings changed during 「Auto」
 
