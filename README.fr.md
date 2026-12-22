@@ -1,11 +1,11 @@
 <p align="right"><a href="README.md">한국어</a> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh.md">中文</a> · <b>Français</b> · <a href="README.es.md">Español</a></p>
 
-# 🔍 Upscaly : agrandisseur d'images visant l'absence de perte (무손실 지향 확대기) `v1.4.1`
+# 🔍 Upscaly : agrandisseur d'images visant l'absence de perte (무손실 지향 확대기) `v1.4.2`
 
 Upscaly est un outil d'agrandissement d'images qui vise l'absence de perte. Il tient dans un seul fichier (`upscaler.html`) et effectue tous les calculs dans le navigateur.
 Rien à installer, rien à téléverser. Les poids utilisés par la restauration apprise se trouvent eux aussi dans ce fichier. Vos images ne quittent jamais votre appareil.
 
-Version actuelle **v1.4.1** · les changements sont décrits dans [12. Historique des versions](#12-historique-des-versions). Les sources de développement, les tests et les données de recherche se trouvent dans le dépôt [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev).
+Version actuelle **v1.4.2** · les changements sont décrits dans [12. Historique des versions](#12-historique-des-versions). Les sources de développement, les tests et les données de recherche se trouvent dans le dépôt [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev).
 
 **Sommaire**
 
@@ -1059,7 +1059,7 @@ Les goulots d'étranglement restants sont l'interpolation DCCI (par canal), la c
 
 Les invariants sont mesurés avec le tramage 8 bits activé (par défaut). Hormis l'élément alpha de l'agrandissement par étapes, ils sont identiques à ceux de la v1.0.0. Le 29 du tableau est le nombre de préréglages d'agrandissement (hors les quatre préréglages de correction seule · 1×) et vaut jusqu'à la v1.3.1. En v1.4.0, le préréglage 「Restauration apprise · petit réseau de neurones」 s'y ajoute, ce qui fait 30 préréglages d'agrandissement, et le test parcourt les 30 (le texte affiché par le test indique toujours 29). Depuis l'ajout de l'alignement des gris, la conservation du noir et blanc vaut 0 avec ce préréglage aussi ([4.24](#424-alignement-des-gris)). Les invariants de la restauration apprise (concordance avec l'implémentation de référence, jointures entre tuiles, déterminisme, alpha, alignement des gris) sont vérifiés à part par `cnn_engine.js`. Voici les autres tests.
 
-| Test | Contenu | v1.4.1 |
+| Test | Contenu | v1.4.2 |
 |---|---|---|
 | `e2e_presets.js` | Traitement de 8 préréglages + enregistrement 8 et 16 bits | ✓ 8, 45,711 · 239,731 bytes (en 8 bits, +5 % par rapport aux 43,446 de la v1.0.0 à cause du tramage) |
 | `engine_regression.js` | Comparaison des sorties 16 bits et statistiques de 134 combinaisons avec la version de référence | 134/134 identiques à l'octet |
@@ -1605,6 +1605,15 @@ Les 92 originaux nets (moyenne de surface et son JPEG) n'ont pas été touchés,
 ---
 
 ## 12. Historique des versions
+
+### v1.4.2 — Correction : calcul sans fin à l'affichage des grands résultats
+
+- **Le calcul se termine même si les tuiles visibles dépassent la capacité du cache.** Quand un grand résultat était affiché ajusté à la fenêtre et légèrement déplacé, les tuiles nouvellement calculées chassaient des tuiles visibles, qui étaient recalculées à leur tour, sans fin. Désormais, seules les tuiles qui tiennent ensemble dans le cache sont calculées, puis le calcul s'arrête. Dans un test où 20 tuiles sont visibles, 239 calculs sont passés à 5.
+- **L'estimation de la mémoire de la restauration apprise à 6 · 8 · 12× était bien trop élevée ; elle est corrigée.** Avec le facteur automatique, la restauration apprise était parfois écartée au motif que le rendu n'était pas garanti, alors que l'image tenait largement.
+- **La durée estimée ne s'appuie que sur une vitesse mesurée dans les mêmes conditions.** Après un traitement avec un noyau rapide puis un passage à la restauration apprise, l'estimation était plusieurs fois trop courte. Elle n'apparaît désormais que si le noyau, le facteur et la moyenne des directions sont identiques.
+- Lors de l'enregistrement en PNG, la barre de progression avance à chaque tuile. Une fois que 「Auto」 a choisi la restauration apprise, la mesure de 「Agrandir par étapes」, inutile dans ce cas, n'est plus faite.
+- Les résultats de restauration apprise repris par 「Enregistrer puis mettre à jour」 peuvent toujours être affichés et enregistrés dans une version dont les poids ont changé.
+- Les résultats d'agrandissement sont identiques à l'octet près à ceux de la v1.4.1.
 
 ### v1.4.1 — Corrections : transparence très faible et réglages modifiés pendant 「Auto」
 
