@@ -279,6 +279,30 @@ dialog .detail.warn{color:var(--warn)}
   .readout{order:3; width:100%; flex-basis:100%}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Upscaly PWA */
+#btnUpdate{position:relative; text-decoration:none; white-space:nowrap}
+#btnUpdate[data-pending]::after{
+  content:""; position:absolute; top:-3px; right:-3px; width:8px; height:8px;
+  background:var(--accent); border:2px solid var(--panel); border-radius:50%
+}
+@media (max-width:1060px){
+  .bar{flex-wrap:wrap; gap:7px}
+  .bar .brand{margin-right:auto}
+  .bar .acts{display:contents}
+  .bar .readout{order:2; flex:1 1 calc(100% - 180px)}
+  .bar .mem{order:3; margin-right:0; max-width:50%; overflow:hidden; text-overflow:ellipsis}
+  .bar .brand .sub{display:none}
+}
+@media (max-width:820px){
+  .bar .btn:not(#btnUpdate) > span{display:none}
+  .bar .btn:not(.hbtn){padding-inline:9px}
+}
+@media (max-width:500px){
+  .bar{gap:5px; padding-inline:8px}
+  .bar .btn:not(.hbtn){padding-inline:7px}
+}
+@media (max-width:365px){.bar .brand .ver{display:none}}
+/* /Upscaly PWA */
 </style>
 </head>
 <body>
@@ -308,6 +332,12 @@ dialog .detail.warn{color:var(--warn)}
         <span>모두 저장</span>
       </button>
       <a class="btn hbtn" id="btnHelp" href="help.html" target="_blank" rel="noopener" aria-label="도움말 (새 탭)" title="도움말 · 설명서 · 개발자 논고 (? 키)">?</a>
+      <!-- Upscaly PWA -->
+      <a class="btn" id="btnUpdate" href="./update.html" target="_blank" rel="noopener noreferrer" aria-label="업데이트 (새 탭)" title="앱 설치 및 업데이트 (새 탭)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 6a5.8 5.8 0 1 0 .1 3.7M13.5 2v4h-4"/></svg>
+        <span>업데이트</span>
+      </a>
+      <!-- /Upscaly PWA -->
     </div>
   </header>
 
