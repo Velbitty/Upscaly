@@ -1,11 +1,11 @@
 <p align="right"><a href="README.md">한국어</a> · <b>English</b> · <a href="README.ja.md">日本語</a> · <a href="README.zh.md">中文</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a></p>
 
-# 🔍 Upscaly: Lossless-Oriented Upscaler (무손실 지향 확대기) `v1.4.2`
+# 🔍 Upscaly: Lossless-Oriented Upscaler (무손실 지향 확대기) `v1.4.3`
 
 An image upscaler that aims to be lossless. It runs as a single file (`upscaler.html`) and does all of its computation inside the browser.
 There is nothing to install and nothing to upload. The weights used by learned restoration are inside this file too. Your images never leave your device.
 
-Current version **v1.4.2** · what changed is in [12. Changelog](#12-changelog). Development sources, tests and research material are in the [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev) repository.
+Current version **v1.4.3** · what changed is in [12. Changelog](#12-changelog). Development sources, tests and research material are in the [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev) repository.
 
 **Contents**
 
@@ -1059,7 +1059,7 @@ The remaining bottlenecks are DCCI interpolation (per channel), consistency corr
 
 The invariants are measured with 8-bit dithering on (default). Apart from the staged-upscaling alpha item, they are the same as v1.0.0. The 29 in the table is the number of upscaling presets (leaving out the four correction-only · 1× presets) and is the value up to v1.3.1. In v1.4.0 the preset 「Learned restoration · small neural network」 was added, making 30 upscaling presets, and the test runs all 30 (the output text of the test still says 29). Since gray matching was added, grayscale preservation is 0 for this preset as well ([4.24](#424-gray-matching)). The invariants of learned restoration (agreement with the reference implementation, tile seams, determinism, alpha, gray matching) are checked separately by `cnn_engine.js`. Other tests:
 
-| Test | Contents | v1.4.2 |
+| Test | Contents | v1.4.3 |
 |---|---|---|
 | `e2e_presets.js` | Processing 8 presets + 8 · 16-bit saving | ✓ 8, 45,711 · 239,731 bytes (8-bit is +5% from v1.0.0's 43,446 due to dither) |
 | `engine_regression.js` | 16-bit output · statistics of 134 combinations compared against the baseline | 134/134 byte-identical |
@@ -1605,6 +1605,10 @@ The 92 sharp originals (area average and its JPEG) were not touched, and the mea
 ---
 
 ## 12. Changelog
+
+### v1.4.3 — Installation and updates
+
+- The Update button in the top right opens installation and updates in a new tab. On first installation, you can return to the app once all required files are ready.
 
 ### v1.4.2 — Fix for endless recomputation when viewing large results
 

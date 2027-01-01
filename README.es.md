@@ -1,11 +1,11 @@
 <p align="right"><a href="README.md">한국어</a> · <a href="README.en.md">English</a> · <a href="README.ja.md">日本語</a> · <a href="README.zh.md">中文</a> · <a href="README.fr.md">Français</a> · <b>Español</b></p>
 
-# 🔍 Upscaly: ampliador de imágenes que aspira a no perder información (무손실 지향 확대기) `v1.4.2`
+# 🔍 Upscaly: ampliador de imágenes que aspira a no perder información (무손실 지향 확대기) `v1.4.3`
 
 Upscaly es una herramienta de ampliación de imágenes que aspira a no perder información. Funciona con un solo archivo (`upscaler.html`) y realiza todos los cálculos dentro del navegador.
 No hay nada que instalar ni ningún sitio al que subir nada. Los pesos que usa la restauración aprendida (학습 복원) también van dentro de este archivo. La imagen nunca sale del dispositivo.
 
-Versión actual **v1.4.2** · los cambios figuran en [12. Registro de cambios](#12-registro-de-cambios). El código fuente de desarrollo, las pruebas y el material de investigación están en el repositorio [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev).
+Versión actual **v1.4.3** · los cambios figuran en [12. Registro de cambios](#12-registro-de-cambios). El código fuente de desarrollo, las pruebas y el material de investigación están en el repositorio [Upscaly-dev](https://github.com/Velvitty/Upscaly-dev).
 
 **Índice**
 
@@ -1059,7 +1059,7 @@ Los cuellos de botella que quedan son la interpolación DCCI (por canal), la cor
 
 Los invariantes se midieron con el tramado de 8 bits activado (por defecto). Salvo el elemento de alfa en la ampliación por etapas, son iguales que en v1.0.0. Los 29 de la tabla son el número de preajustes de ampliación (sin contar los cuatro preajustes de solo corrección, a 1×), y es el valor hasta v1.3.1. En v1.4.0 se añade el preajuste 「Restauración aprendida · red neuronal pequeña」, con lo que los preajustes de ampliación son 30, y la prueba recorre los 30 (el texto que imprime la prueba sigue diciendo 29). Desde que se introdujo el ajuste al gris, la conservación del blanco y negro es 0 también con este preajuste ([4.24](#424-ajuste-al-gris)). Los invariantes de la restauración aprendida (coincidencia con la implementación de referencia, costuras entre teselas, determinismo, alfa, ajuste al gris) los comprueba aparte `cnn_engine.js`. Estas son las demás pruebas.
 
-| Prueba | Contenido | v1.4.2 |
+| Prueba | Contenido | v1.4.3 |
 |---|---|---|
 | `e2e_presets.js` | Procesamiento con 8 preajustes + guardado en 8 y 16 bits | ✓ 8, 45,711 · 239,731 bytes (en 8 bits, +5 % respecto a los 43,446 de v1.0.0 por el tramado) |
 | `engine_regression.js` | Salida de 16 bits y estadísticas de 134 combinaciones contrastadas con la versión de referencia | 134/134 idénticas byte a byte |
@@ -1605,6 +1605,10 @@ No se tocaron los 92 originales nítidos (promedio de área y su JPEG), y la med
 ---
 
 ## 12. Registro de cambios
+
+### v1.4.3 — Instalación y actualizaciones
+
+- El botón de actualización de la esquina superior derecha abre la página de instalación y actualización en una pestaña nueva. En la primera instalación podrás volver a la aplicación cuando se hayan descargado todos los archivos necesarios.
 
 ### v1.4.2 — Corrección: cálculo sin fin al ver resultados grandes
 
